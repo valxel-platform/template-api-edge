@@ -23,7 +23,7 @@ public class DeployedRedis {
         String env = environment == null ? "" : environment.strip().toLowerCase(Locale.ROOT);
         if (!LOCAL.contains(env) && (url == null || !url.startsWith("rediss://"))) {
             throw new IllegalStateException("REDIS_URL must use TLS (rediss://) in " + env
-                    + "": the edge's Redis carries partners' ids");
+                    + ": the edge's Redis carries partners' ids");
         }
     }
 }
