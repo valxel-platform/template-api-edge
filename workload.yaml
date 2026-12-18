@@ -1,0 +1,31 @@
+# OpenChoreo workload descriptor. The API edge is the product's public API: the one external
+# endpoint partners call (constitution VX-17); the services it routes to stay inside the project.
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: template-api-edge
+endpoints:
+  - name: api
+    port: 8080
+    type: HTTP
+    visibility:
+      - external
+dependencies:
+  endpoints:
+    - component: template-service   # a service the public API reaches; one entry and one route per service
+      name: api
+      visibility: project
+      envBindings:
+        address: API_URL
+configurations:
+  env:
+    - name: EDGE_ISSUER
+      value: https://id.example.com/realms/template   # the product's Keycloak realm
+    - name: EDGE_AUDIENCE
+      value: template-public-api                     # the public API's client in that realm
+    - name: REDIS_URL
+      valueFrom:
+        secretKeyRef: { name: template-api-edge-redis, key: url }   # rediss:// in deployed environments
+    - name: MANAGEMENT_PORT
+      value: "8081"
+    - name: ENVIRONMENT
+      value: production          # anything but local: REDIS_URL must be rediss://

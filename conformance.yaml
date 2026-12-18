@@ -1,0 +1,21 @@
+# The template conformance suite (.github/scripts/conformance.py, managed by the platform): the built
+# image does what every API edge repo must. A call without a partner's token is refused (401), and
+# the refusal is on the audit trail, in the call's trace.
+image: "template-api-edge:ci"  # the tag CI builds
+command: "./gradlew bootRun"  # conformance.py local: the app as a process
+port: 8080
+ready: http://127.0.0.1:8081/actuator/health
+redis: "redis:7-alpine"
+env:
+  EDGE_ISSUER: "{issuer}"
+  EDGE_AUDIENCE: conformance-public-api
+  REDIS_URL: "{redis}"
+  PRODUCT: conformance
+  ENVIRONMENT: ci
+  AUDIT_SINK: log
+  MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: "{otlp}/v1/traces"
+steps:
+  - method: GET
+    path: /v1/orders
+    expect: [401]
+checks: [audit, tracing]

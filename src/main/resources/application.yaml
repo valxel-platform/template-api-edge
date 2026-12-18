@@ -1,0 +1,106 @@
+spring:
+  application:
+    name: template-api-edge
+  cloud:
+    gateway:
+      server:
+        webflux:
+          # A slow or stuck service never ties up the edge: connect within 2 s, answer within 30 s.
+          httpclient:
+            connect-timeout: ${EDGE_CONNECT_TIMEOUT_MS:2000}
+            response-timeout: ${EDGE_RESPONSE_TIMEOUT:30s}
+          # The public API: one route per group of calls, each naming in its metadata the scope its
+          # calls need (Admission); a route without one refuses everyone. The partner's token goes on
+          # to the service as it is; cookies never do. /v1/... outside becomes the service's /api/v1/...
+          routes:
+            - id: api
+              uri: ${API_URL:http://localhost:8080}
+              predicates:
+                - Path=/v1/**
+              metadata:
+                scope: ${EDGE_API_SCOPE:public-api}
+              filters:
+                - RewritePath=/v1/?(?<rest>.*), /api/v1/$\{rest}
+                - RemoveRequestHeader=Cookie
+  data:
+    redis:
+      # Partners' quota counts. rediss:// (TLS) with the password from a secret outside local work:
+      # DeployedRedis refuses to start a deployed edge on redis://.
+      url: ${REDIS_URL:redis://localhost:6379}
+
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  # TLS ends at the gateway: trust its X-Forwarded-* headers.
+  forward-headers-strategy: framework
+
+management:
+  server:
+    port: ${MANAGEMENT_PORT:8081}   # health and metrics: platform only, never an endpoint
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  tracing:
+    sampling:
+      probability: 1.0
+  # Request latency in fixed buckets, the same boundaries the Python templates publish (their
+  # http_metrics.py), so one query reads every component: http_server_requests_seconds_bucket by
+  # uri, status and outcome.
+  metrics:
+    distribution:
+      slo:
+        http.server.requests: 5ms,10ms,25ms,50ms,100ms,250ms,500ms,1000ms,2500ms,5000ms,10000ms
+  otlp:
+    metrics:
+      export:
+        enabled: false
+
+logging:
+  structured:
+    format:
+      console: ecs                # JSON logs; never log cookies, codes or tokens
+
+# Error reports (ErrorReports). Sentry starts only when SENTRY_DSN is set (no sentry.dsn here, so
+# an unset DSN leaves Sentry off). Unhandled exceptions and ERROR logs become events.
+sentry:
+  environment: ${ENVIRONMENT:local}
+  release: ${SENTRY_RELEASE:}
+  send-default-pii: false
+  max-request-body-size: none
+  # Every report names its component, so the SDLC tool routes its issues to it.
+  tags:
+    component: ${spring.application.name}
+  logging:
+    minimum-event-level: error
+    minimum-breadcrumb-level: error
+
+app:
+  # The public API's partners (EdgeProperties): tokens from the product's realm by the
+  # client-credentials grant, issued for the public API's client; quotas per plan, per partner.
+  edge:
+    issuer: ${EDGE_ISSUER:}               # https://id.<domain>/realms/<product>
+    audience: ${EDGE_AUDIENCE:}           # the public API's client in that realm, e.g. emr-public-api
+    plan-claim: plan                      # a partner client's attribute, mapped into its tokens
+    default-plan: free
+    plans:
+      free: { per-minute: 60, per-day: 10000 }
+      standard: { per-minute: 600, per-day: 1000000 }
+      unlimited: { per-minute: 0, per-day: 0 }   # 0: no limit of that kind
+    usage-topic: ${EDGE_USAGE_TOPIC:local.template-api-edge.usage.v1}   # <product>.<component>.usage.v1
+    usage-every: PT1M
+  # Calls the edge refused, on the product's audit trail (EdgeAudit), and usage for billing, on the
+  # same Kafka: kafka in deployed environments, log locally. Sent without waiting.
+  audit:
+    sink: ${AUDIT_SINK:log}
+    bootstrap: ${AUDIT_KAFKA_BOOTSTRAP:}
+    topic: ${AUDIT_TOPIC:audit.v1}
+    product: ${PRODUCT:}
+    environment: ${ENVIRONMENT:}
+    data-class: ${DATA_CLASS:general}    # phi and payments: security.protocol must be SSL or SASL_SSL
+    # kafka: { security.protocol: SASL_SSL, sasl.mechanism: SCRAM-SHA-512, sasl.jaas.config: ... }
