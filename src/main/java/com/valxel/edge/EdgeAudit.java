@@ -1,5 +1,6 @@
 package com.valxel.edge;
 
+import com.valxel.edge.outcomes.ProductEvents;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
@@ -131,9 +132,11 @@ public class EdgeAudit implements AutoCloseable {
     /**
      * A call the edge refused: no valid token (401), a token without the route's scope (403), or over
      * its plan's quota (429). Quietly: a refusal never waits on the audit trail. {@code client} is the
-     * token's azp (the partner's client), {@code route} the edge route's id, never the URL.
+     * token's azp (the partner's client), {@code route} the edge route's id, never the URL. Counted as
+     * the product event {@code api_refused}, by reason (a category, never the partner).
      */
     public void refused(String client, String reason, String method, String route) {
+        ProductEvents.record("api_refused", Map.of("reason", reason.replace(' ', '_')));
         send("api.refused", client, client, "denied", reason, Map.of("method", method, "route", route));
     }
 
