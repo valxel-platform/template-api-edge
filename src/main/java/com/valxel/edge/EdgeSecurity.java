@@ -33,7 +33,9 @@ public class EdgeSecurity {
         BearerTokenServerAuthenticationEntryPoint bearer = new BearerTokenServerAuthenticationEntryPoint();
         return http
                 .authorizeExchange(auth -> auth
-                        .pathMatchers("/actuator/health/**", "/actuator/info").permitAll()
+                        // Actuator is served only on the management port (never an endpoint), where the
+                        // platform's Prometheus scrapes metrics without a partner's token.
+                        .pathMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus").permitAll()
                         .anyExchange().authenticated())
                 .oauth2ResourceServer(rs -> rs
                         .jwt(jwt -> jwt.jwtDecoder(decoder(props.issuer(), props.audience())))

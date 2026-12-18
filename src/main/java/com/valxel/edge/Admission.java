@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.cloud.gateway.route.Route;
@@ -61,9 +62,13 @@ public class Admission implements GlobalFilter, Ordered {
         return ReactiveSecurityContextHolder.getContext()
                 .map(SecurityContext::getAuthentication)
                 .filter(JwtAuthenticationToken.class::isInstance)
-                .cast(JwtAuthenticationToken.class)
-                .flatMap(token -> admit(exchange, chain, route, routeId, token.getToken()))
-                .switchIfEmpty(Mono.defer(() -> refuse(exchange, HttpStatus.FORBIDDEN, "", "no partner token", routeId)));
+                .map(auth -> Optional.of(((JwtAuthenticationToken) auth).getToken()))
+                // Decide on the token first: admit() completes empty, so a switchIfEmpty after it would
+                // refuse every call it had already let through.
+                .defaultIfEmpty(Optional.empty())
+                .flatMap(jwt -> jwt.isPresent()
+                        ? admit(exchange, chain, route, routeId, jwt.get())
+                        : refuse(exchange, HttpStatus.FORBIDDEN, "", "no partner token", routeId));
     }
 
     private Mono<Void> admit(ServerWebExchange exchange, GatewayFilterChain chain, Route route, String routeId, Jwt jwt) {

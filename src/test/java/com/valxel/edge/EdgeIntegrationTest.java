@@ -123,6 +123,8 @@ class EdgeIntegrationTest {
         String line = String.join("", events.drain());
         assertThat(line).startsWith("valxel.events {").contains("\"api_called\":1").contains("\"api_refused\":2");
         assertThat(line).doesNotContain("erin");
+        // Only on the management port: the public port has no such page.
+        client().get().uri("/actuator/prometheus").exchange().expectStatus().isUnauthorized();
     }
 
     @Test
