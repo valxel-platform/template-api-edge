@@ -7,6 +7,7 @@ dependency-updates: .github/dependabot.yml
 error-reports: src/main/java/com/valxel/edge/ErrorReports.java
 image-scan: .github/workflows/ci.yml
 json-logs: src/main/resources/application.yaml
+product-events: src/main/java/com/valxel/edge/outcomes/ProductEvents.java
 security-policy: SECURITY.md
 security-scans: .github/workflows/security.yml
 supply-chain-pins: .github/workflows/supply-chain-pins.yml

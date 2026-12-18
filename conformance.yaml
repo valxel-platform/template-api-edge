@@ -5,6 +5,7 @@ image: "template-api-edge:ci"  # the tag CI builds
 command: "./gradlew bootRun"  # conformance.py local: the app as a process
 port: 8080
 ready: http://127.0.0.1:8081/actuator/health
+metrics: http://127.0.0.1:8081/actuator/prometheus
 redis: "redis:7-alpine"
 env:
   EDGE_ISSUER: "{issuer}"
@@ -18,4 +19,4 @@ steps:
   - method: GET
     path: /v1/orders
     expect: [401]
-checks: [audit, tracing]
+checks: [audit, tracing, events]  # events: the refusal above counts api_refused

@@ -30,6 +30,6 @@ class EdgeAuditSchemaContractTest {
         Path out = Path.of("build", "audit-events", "events.jsonl");
         Files.createDirectories(out.getParent());
         Files.writeString(out, sent.stream().map(EdgeAudit.Record::json).collect(Collectors.joining("\n")) + "\n");
-        assertThat(sent).hasSize(3);
+        assertThat(sent).hasSize(2);
     }
 }

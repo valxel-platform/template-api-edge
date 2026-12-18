@@ -2,6 +2,7 @@ package com.valxel.edge;
 
 import static org.springframework.cloud.gateway.support.ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR;
 
+import com.valxel.edge.outcomes.ProductEvents;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -62,8 +63,10 @@ public class UsageMeter implements GlobalFilter, Ordered {
             Route route = exchange.getAttribute(GATEWAY_ROUTE_ATTR);
             HttpStatusCode status = exchange.getResponse().getStatusCode();
             String plan = exchange.getAttribute(Admission.PLAN);
-            count(new Key(client, plan == null ? "" : plan, route == null ? "" : route.getId(),
-                    status == null ? "5xx" : (status.value() / 100) + "xx"));
+            String statusClass = status == null ? "5xx" : (status.value() / 100) + "xx";
+            count(new Key(client, plan == null ? "" : plan, route == null ? "" : route.getId(), statusClass));
+            // The goal-level count (plans and outcomes, never partners); billing reads the usage records.
+            ProductEvents.record("api_called", Map.of("plan", plan == null ? "" : plan, "status_class", statusClass));
         });
     }
 

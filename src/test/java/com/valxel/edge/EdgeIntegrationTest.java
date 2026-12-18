@@ -3,6 +3,7 @@ package com.valxel.edge;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.net.httpserver.HttpServer;
+import com.valxel.edge.outcomes.ProductEvents;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -108,6 +109,22 @@ class EdgeIntegrationTest {
                 .exchange().expectStatus().isForbidden(); // a plan the edge doesn't know
         client().get().uri("/elsewhere").header("Authorization", "Bearer " + token("acme", "public-api", null))
                 .exchange().expectStatus().isNotFound(); // no route
+    }
+
+    @Test
+    void callsAndRefusalsAreCountedForTheFeatureGoalsByPlanAndReasonNeverByPartner() throws Exception {
+        ProductEvents events = ProductEvents.counting();
+        client().get().uri("/v1/orders").header("Authorization", "Bearer " + token("erin", "public-api", "standard"))
+                .exchange().expectStatus().isOk();
+        client().get().uri("/v1/orders").exchange().expectStatus().isUnauthorized();
+        client().get().uri("/v1/orders").header("Authorization", "Bearer " + token("erin", "openid", null))
+                .exchange().expectStatus().isForbidden();
+        Thread.sleep(200); // usage is counted as the response completes, just after the client has it
+        String line = String.join("", events.drain());
+        assertThat(line).startsWith("valxel.events {").contains("\"api_called\":1").contains("\"api_refused\":2");
+        assertThat(line).doesNotContain("erin");
+        // Only on the management port: the public port has no such page.
+        client().get().uri("/actuator/prometheus").exchange().expectStatus().isNotFound();
     }
 
     @Test
