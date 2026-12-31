@@ -26,11 +26,17 @@ app answers when it's up and where its metrics are. In conformance.yaml, env val
 values the app reads from a folder, as it reads its mounted secrets when deployed), and in later steps any value an earlier step saved (save: {name: "header:<name>"
 | "json:<field>"}).
 
-A repo whose app needs a database, Redis or Kafka says so (`postgres: <image>`, `redis: <image>`,
-`kafka: <image>`):
-with `image` they run as containers too, and {postgres} (and {postgres_jdbc} with {postgres_password} for a JVM), {redis} and {kafka} name them
+A step may sign its request as a vendor signs a webhook (`sign: {secret, header, timestamp_header}`):
+HMAC-SHA256, in hex, over "<timestamp>.<the exact body sent>" with `files[secret]`, the timestamp
+being now (seconds), put in `timestamp_header`; `prefix` goes before the hex (e.g. "sha256=") and
+`message` changes what is signed ("{timestamp}.{body}" by default).
+
+A repo whose app needs a database, Redis, Kafka or Temporal says so (`postgres: <image>`,
+`redis: <image>`, `kafka: <image>`, `temporal: <image>`, the Temporal CLI's, run as its dev server):
+with `image` they run as containers too, and {postgres} (and {postgres_jdbc} with {postgres_password} for a JVM),
+{redis}, {kafka} and {temporal} name them
 (the database's credentials only fill env, never a step); with
-`local`, set CONFORMANCE_POSTGRES, CONFORMANCE_REDIS and CONFORMANCE_KAFKA instead.
+`local`, set CONFORMANCE_POSTGRES, CONFORMANCE_REDIS, CONFORMANCE_KAFKA and CONFORMANCE_TEMPORAL instead.
 
 Needs pyyaml, jsonschema and pyjwt[crypto]; exits 1 naming every check that failed.
 """
@@ -271,18 +277,39 @@ class App:
                 self.proc.kill()
 
 
+def _encode(body: Any = None, form: dict[str, str] | None = None) -> tuple[bytes | None, str]:
+    """The bytes a step sends, and their content type: JSON, or a form when `form`."""
+    from urllib.parse import urlencode
+
+    if form is not None:
+        return urlencode(form).encode(), "application/x-www-form-urlencoded"
+    return (json.dumps(body).encode() if body is not None else None), "application/json"
+
+
+def signed(sign: dict, files: dict, data: bytes | None, now: float | None = None) -> dict[str, str]:
+    """The headers of a vendor's signature over this request (a step's `sign`)."""
+    import hashlib
+    import hmac
+
+    name = str(sign.get("secret", ""))
+    if name not in files:
+        raise ValueError(f"sign: secret {name!r} isn't one of conformance.yaml's files")
+    stamp = str(int(now if now is not None else time.time()))
+    message = str(sign.get("message", "{timestamp}.{body}"))
+    head, _, tail = message.partition("{body}")
+    payload = head.replace("{timestamp}", stamp).encode() + (data or b"") + tail.replace("{timestamp}", stamp).encode()
+    digest = hmac.new(str(files[name]).encode(), payload, hashlib.sha256).hexdigest()
+    return {str(sign.get("timestamp_header", "X-Timestamp")): stamp,
+            str(sign.get("header", "X-Signature")): str(sign.get("prefix", "")) + digest}
+
+
 def _http(method: str, url: str, body: Any = None, headers: dict[str, str] | None = None,
           form: dict[str, str] | None = None) -> tuple[int, str, dict[str, str]]:
     """A request to the app under test: http to this machine only. JSON, or a form when `form`."""
-    from urllib.parse import urlencode
-
     u = urlsplit(url)
     if u.scheme != "http" or u.hostname not in ("127.0.0.1", "localhost"):
         return 0, f"the suite only calls the app on this machine, not {u.scheme}://{u.hostname}", {}
-    if form is not None:
-        data, ctype = urlencode(form).encode(), "application/x-www-form-urlencoded"
-    else:
-        data, ctype = (json.dumps(body).encode() if body is not None else None), "application/json"
+    data, ctype = _encode(body, form)
     conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=30)
     try:
         conn.request(method, (u.path or "/") + (f"?{u.query}" if u.query else ""), body=data, headers={
@@ -391,7 +418,23 @@ def check(name: str, svc: Services, app: App, base: str, problems: list[str]) ->
     return "unknown"
 
 
-PG_PORT, KAFKA_PORT, REDIS_PORT = 55432, 59092, 56379
+PG_PORT, KAFKA_PORT, REDIS_PORT, TEMPORAL_PORT = 55432, 59092, 56379, 57233
+
+
+def _temporal(img: str, started: list[str]) -> str:
+    """A Temporal dev server (the Temporal CLI's image), healthy before the app starts."""
+    name = f"conformance-temporal-{uuid.uuid4().hex[:6]}"
+    subprocess.run(["docker", "run", "-d", "--name", name, "--network", "host", img, "server", "start-dev",
+                    "--ip", "127.0.0.1", "--port", str(TEMPORAL_PORT), "--ui-port", str(TEMPORAL_PORT + 1)],
+                   check=True, capture_output=True)
+    started.append(name)
+    health = ["docker", "exec", name, "temporal", "operator", "cluster", "health",
+              "--address", f"127.0.0.1:{TEMPORAL_PORT}"]
+    for _ in range(60):
+        if subprocess.run(health, capture_output=True, check=False).returncode == 0:
+            break
+        time.sleep(1)
+    return f"127.0.0.1:{TEMPORAL_PORT}"
 
 
 def _backing(spec: dict, *, image: str, postgres: str,
@@ -439,6 +482,9 @@ def _backing(spec: dict, *, image: str, postgres: str,
             started.append(name)
             names["kafka"] = f"127.0.0.1:{KAFKA_PORT}"
             time.sleep(10)
+    if spec.get("temporal"):
+        local = os.environ.get("CONFORMANCE_TEMPORAL", "")
+        names["temporal"] = _temporal(spec["temporal"], started) if image else local
     return names, creds, started
 
 
@@ -510,6 +556,9 @@ def run(spec: dict, *, image: str = "", cmd: str = "", postgres: str = "", kafka
                 expect = step.get("expect", [200, 201, 202, 204])
                 deadline = time.time() + float(step.get("within_s", 0))
                 while True:
+                    if "sign" in step:  # a fresh timestamp each try, as a vendor's retry would have
+                        data, _ = _encode(step.get("json"), step.get("form"))
+                        headers.update(signed(step["sign"], spec.get("files") or {}, data))
                     status, text, got = _http(step.get("method", "GET"), base + step["path"], step.get("json"), headers,
                                               form=step.get("form"))
                     ok = status in (expect if isinstance(expect, list) else [expect]) and \
